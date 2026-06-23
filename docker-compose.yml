@@ -1,0 +1,96 @@
+# ────────────────────────────────────────────────────────────
+# docker-compose.yml  —  Multi-Agent SDLC Platform
+#
+# Services:
+#   api       — FastAPI application
+#   postgres  — PostgreSQL 16
+#   redis     — Redis 7
+#   pgadmin   — Optional web UI for PostgreSQL
+#
+# Start everything:  docker-compose up
+# Rebuild API:       docker-compose up --build
+# ────────────────────────────────────────────────────────────
+
+version: "3.9"
+
+services:
+
+  # ── FastAPI Application ──────────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    container_name: sdlc_api
+    ports:
+      - "8001:8000"
+    environment:
+      DATABASE_URL:           postgresql+asyncpg://postgres:postgres@postgres:5432/sdlc_db
+      REDIS_URL:              redis://redis:6379/0
+      DIAL_API_KEY:           ${DIAL_API_KEY}
+      DIAL_API_BASE:          ${DIAL_API_BASE}
+      DIAL_MODEL_NAME:        ${DIAL_MODEL_NAME:-gpt-4o}
+      LANGCHAIN_API_KEY:      ${LANGCHAIN_API_KEY:-}
+      LANGCHAIN_TRACING_V2:   ${LANGCHAIN_TRACING_V2:-false}
+      LANGCHAIN_PROJECT:      ${LANGCHAIN_PROJECT:-multi-agent-sdlc}
+      LOG_LEVEL:              ${LOG_LEVEL:-INFO}
+      APP_ENV:                ${APP_ENV:-development}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - .:/app     # Mount source code for hot-reload in development
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    restart: unless-stopped
+
+  # ── PostgreSQL ───────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: sdlc_postgres
+    environment:
+      POSTGRES_USER:     postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB:       sdlc_db
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # ── Redis ────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: sdlc_redis
+    ports:
+      - "6380:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # ── PgAdmin (optional — database web UI) ─────────────────────
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: sdlc_pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL:    admin@admin.com
+      PGADMIN_DEFAULT_PASSWORD: admin
+    ports:
+      - "5051:80"
+    depends_on:
+      - postgres
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
